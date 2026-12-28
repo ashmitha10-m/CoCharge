@@ -13,10 +13,17 @@ export interface HostStats {
   activeSessions: number
   totalKwh: number
   avgRating: number
+
+  availableSlots: number
+  bookedSlots: number
+  chargingSlots: number
+  occupancyRate: number
+
   earningsByDay: {
     date: string
     amount: number
   }[]
+
   earningsByStation: {
     stationId: string
     stationName: string
@@ -35,7 +42,6 @@ export function useHostStats(hostId: string | null) {
       }
 
       const supabase = createClient()
-
       const now = new Date()
 
       const todayStart = new Date(now)
@@ -61,7 +67,6 @@ export function useHostStats(hostId: string | null) {
         return `${year}-${month}-${day}`
       }
 
-      // Fetch host stations
       const { data: hostStations, error: stationError } =
         await supabase
           .from("stations")
@@ -82,6 +87,10 @@ export function useHostStats(hostId: string | null) {
         activeSessions: 0,
         totalKwh: 0,
         avgRating: 0,
+        availableSlots: 0,
+        bookedSlots: 0,
+        chargingSlots: 0,
+        occupancyRate: 0,
         earningsByDay: [],
         earningsByStation: [],
       }
@@ -90,7 +99,7 @@ export function useHostStats(hostId: string | null) {
         return emptyStats
       }
 
-      // Fetch relevant bookings
+      // Fetch bookings
       const { data: bookings, error: bookingError } =
         await supabase
           .from("bookings")
@@ -104,12 +113,10 @@ export function useHostStats(hostId: string | null) {
 
       const allBookings = bookings ?? []
 
-      // Active sessions are counted separately
       const activeSessions = allBookings.filter(
         (booking) => booking.status === "active"
       ).length
 
-      // Only completed bookings count as earned revenue
       const completed = allBookings.filter(
         (booking) => booking.status === "completed"
       )
@@ -128,7 +135,7 @@ export function useHostStats(hostId: string | null) {
         0
       )
 
-      // Calculate earnings by completion date
+      // Earnings by completion date
       let todayEarnings = 0
       let weeklyEarnings = 0
       let monthlyEarnings = 0
@@ -169,7 +176,7 @@ export function useHostStats(hostId: string | null) {
         .map(([date, amount]) => ({ date, amount }))
         .sort((a, b) => a.date.localeCompare(b.date))
 
-      // Calculate earnings per station
+      // Earnings by station
       const stationEarningsMap = new Map<
         string,
         { amount: number; bookings: number }
@@ -200,7 +207,39 @@ export function useHostStats(hostId: string | null) {
         })
         .sort((a, b) => b.amount - a.amount)
 
-      // Calculate weighted average rating
+      // Upcoming slot occupancy
+      const { data: slots, error: slotError } =
+        await supabase
+          .from("slots")
+          .select("status")
+          .in("station_id", stationIds)
+          .gte("start_time", now.toISOString())
+          .in("status", ["available", "booked", "charging"])
+
+      if (slotError) throw slotError
+
+      const upcomingSlots = slots ?? []
+
+      const availableSlots = upcomingSlots.filter(
+        (slot) => slot.status === "available"
+      ).length
+
+      const bookedSlots = upcomingSlots.filter(
+        (slot) => slot.status === "booked"
+      ).length
+
+      const chargingSlots = upcomingSlots.filter(
+        (slot) => slot.status === "charging"
+      ).length
+
+      const occupiedSlots = bookedSlots + chargingSlots
+
+      const occupancyRate =
+        upcomingSlots.length > 0
+          ? (occupiedSlots / upcomingSlots.length) * 100
+          : 0
+
+      // Weighted average rating
       const totalReviews = stations.reduce(
         (sum, station) => sum + (station.total_reviews ?? 0),
         0
@@ -226,6 +265,10 @@ export function useHostStats(hostId: string | null) {
         activeSessions,
         totalKwh,
         avgRating,
+        availableSlots,
+        bookedSlots,
+        chargingSlots,
+        occupancyRate,
         earningsByDay,
         earningsByStation,
       }

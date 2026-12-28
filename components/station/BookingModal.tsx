@@ -5,10 +5,14 @@ import { useEffect, useState } from "react"
 import { useRouter } from "next/navigation"
 import { format, addDays, isSameDay } from "date-fns"
 import * as Dialog from "@radix-ui/react-dialog"
-import { X } from "lucide-react"
+import { X, AlertTriangle, CheckCircle2 } from "lucide-react"
+
 import type { Station, Slot } from "@/types"
 import { Button } from "@/components/ui/Button"
 import { cn } from "@/lib/utils"
+
+import { useDefaultVehicle } from "@/hooks/useDefaultVehicle"
+import { checkVehicleCompatibility } from "@/lib/vehicle-compatibility"
 
 interface BookingModalProps {
   station: Station
@@ -81,6 +85,34 @@ export function BookingModal({
   const [isProcessing, setIsProcessing] = useState(false)
   const [paymentError, setPaymentError] = useState<string | null>(null)
 
+  // Fetch all vehicles belonging to the signed-in driver.
+  const {
+    data: vehicles,
+    isLoading: isVehicleLoading,
+    error: vehicleError,
+  } = useDefaultVehicle()
+
+  const [selectedVehicleId, setSelectedVehicleId] = useState("")
+  const [unknownCompatibilityConfirmed, setUnknownCompatibilityConfirmed] =
+    useState(false)
+
+  // Use the selected vehicle, or fall back to the default vehicle.
+  const selectedVehicle =
+    vehicles?.find((vehicle) => vehicle.id === selectedVehicleId) ??
+    vehicles?.find((vehicle) => vehicle.is_default) ??
+    vehicles?.[0] ??
+    null
+
+  // Check vehicle and station connector compatibility.
+  const compatibility = selectedVehicle
+    ? checkVehicleCompatibility(selectedVehicle, station)
+    : null
+
+  const canContinue =
+    compatibility?.status === "compatible" ||
+    (compatibility?.status === "unknown" &&
+      unknownCompatibilityConfirmed)
+
   // Reset booking details whenever the modal closes.
   useEffect(() => {
     if (!open) {
@@ -89,6 +121,8 @@ export function BookingModal({
       setSelectedSlot(null)
       setPaymentError(null)
       setIsProcessing(false)
+      setSelectedVehicleId("")
+      setUnknownCompatibilityConfirmed(false)
     }
   }, [open])
 
@@ -104,6 +138,14 @@ export function BookingModal({
   const handleCheckout = async () => {
     if (!selectedSlot || isProcessing) return
 
+    // Recheck vehicle compatibility before starting payment.
+    if (!selectedVehicle || !canContinue) {
+      setPaymentError(
+        "Please select a compatible vehicle before continuing.",
+      )
+      return
+    }
+
     setIsProcessing(true)
     setPaymentError(null)
 
@@ -116,14 +158,16 @@ export function BookingModal({
 
       // Create payment order on the server.
       const orderResponse = await fetch("/api/razorpay/create-order", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          slotId: selectedSlot.id,
-        }),
-      })
+  method: "POST",
+  headers: {
+    "Content-Type": "application/json",
+  },
+  body: JSON.stringify({
+    slotId: selectedSlot.id,
+    vehicleId: selectedVehicleId,
+    confirmUnknownCompatibility: unknownCompatibilityConfirmed,
+  }),
+})
 
       const orderData = await orderResponse.json()
 
@@ -292,6 +336,7 @@ export function BookingModal({
                         ? "Today"
                         : format(date, "EEE")}
                     </span>
+
                     <span className="block text-xs">
                       {format(date, "MMM d")}
                     </span>
@@ -347,9 +392,114 @@ export function BookingModal({
             </div>
           )}
 
-          {/* STEP 2: Confirm booking details */}
+          {/* STEP 2: Confirm booking details and vehicle compatibility */}
           {step === 2 && selectedSlot && (
             <div className="space-y-4">
+
+              {/* Vehicle selection */}
+              <div className="space-y-2">
+                <label
+                  htmlFor="booking-vehicle"
+                  className="text-sm font-medium"
+                >
+                  Select your vehicle
+                </label>
+
+                {isVehicleLoading ? (
+                  <p className="text-sm text-text-muted">
+                    Loading your vehicles...
+                  </p>
+                ) : vehicleError ? (
+                  <p className="text-sm text-red-400">
+                    Unable to load your vehicles. Please try again.
+                  </p>
+                ) : vehicles && vehicles.length > 0 ? (
+                  <select
+                    id="booking-vehicle"
+                    value={selectedVehicle?.id ?? ""}
+                    onChange={(event) => {
+                      setSelectedVehicleId(event.target.value)
+                      setUnknownCompatibilityConfirmed(false)
+                    }}
+                    className="w-full rounded-lg border border-border bg-surface-2 p-3 text-sm text-text-primary"
+                  >
+                    {vehicles.map((vehicle) => (
+                      <option key={vehicle.id} value={vehicle.id}>
+                        {vehicle.manufacturer} {vehicle.model}
+                        {vehicle.variant
+                          ? ` - ${vehicle.variant}`
+                          : ""}
+                        {vehicle.is_default ? " (Default)" : ""}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <p className="text-sm text-red-400">
+                    Add a vehicle in My Vehicles before booking.
+                  </p>
+                )}
+              </div>
+
+              {/* Compatibility result */}
+              {compatibility && (
+                <div
+                  className={cn(
+                    "rounded-lg border p-3",
+                    compatibility.status === "compatible" &&
+                      "border-accent-green/30 bg-accent-green/5",
+                    compatibility.status === "incompatible" &&
+                      "border-red-400/30 bg-red-400/5",
+                    compatibility.status === "unknown" &&
+                      "border-accent-amber/30 bg-accent-amber/5",
+                  )}
+                >
+                  <div className="flex items-center gap-2">
+                    {compatibility.status === "compatible" ? (
+                      <CheckCircle2 className="h-5 w-5 text-accent-green" />
+                    ) : (
+                      <AlertTriangle
+                        className={cn(
+                          "h-5 w-5",
+                          compatibility.status === "incompatible"
+                            ? "text-red-400"
+                            : "text-accent-amber",
+                        )}
+                      />
+                    )}
+
+                    <p className="text-sm font-medium">
+                      {compatibility.status === "compatible"
+                        ? "Vehicle compatible"
+                        : compatibility.status === "incompatible"
+                          ? "Vehicle not compatible"
+                          : "Compatibility needs verification"}
+                    </p>
+                  </div>
+
+                  <p className="mt-1 text-xs text-text-muted">
+                    {compatibility.reason}
+                  </p>
+
+                  {compatibility.status === "unknown" && (
+                    <label className="mt-3 flex items-start gap-2 text-xs text-text-secondary">
+                      <input
+                        type="checkbox"
+                        checked={unknownCompatibilityConfirmed}
+                        onChange={(event) =>
+                          setUnknownCompatibilityConfirmed(
+                            event.target.checked,
+                          )
+                        }
+                        className="mt-0.5"
+                      />
+                      I have independently verified that this charger
+                      is suitable for my vehicle.
+                    </label>
+                  )}
+                </div>
+              )}
+
+              {/* Station and slot details */}
               <div className="rounded-lg border border-border bg-surface-2 p-4">
                 <h3 className="font-medium">
                   {station.name}
@@ -392,6 +542,11 @@ export function BookingModal({
                 <Button
                   className="flex-1"
                   onClick={() => setStep(3)}
+                  disabled={
+                    isVehicleLoading ||
+                    !selectedVehicle ||
+                    !canContinue
+                  }
                 >
                   Continue to payment
                 </Button>
@@ -414,6 +569,13 @@ export function BookingModal({
                 <p className="mt-2 text-xs text-text-muted">
                   Payment will be processed securely through Razorpay.
                 </p>
+
+                {selectedVehicle && (
+                  <p className="mt-2 text-xs text-text-muted">
+                    Vehicle: {selectedVehicle.manufacturer}{" "}
+                    {selectedVehicle.model}
+                  </p>
+                )}
               </div>
 
               {paymentError && (
@@ -450,4 +612,3 @@ export function BookingModal({
     </Dialog.Root>
   )
 }
-

@@ -1,7 +1,12 @@
+
 "use client"
 
 import { useParams } from "next/navigation"
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query"
+import {
+  useQuery,
+  useMutation,
+  useQueryClient,
+} from "@tanstack/react-query"
 import { useState } from "react"
 import Link from "next/link"
 import { createClient } from "@/lib/supabase/client"
@@ -25,10 +30,22 @@ import {
   Timer,
   Wifi,
   Star,
+  CarFront,
 } from "lucide-react"
 import { format, differenceInSeconds } from "date-fns"
 
-type DriverBookingDetails = BookingWithDetails & {
+type DriverVehicle = {
+  id: string
+  manufacturer: string
+  model: string
+  variant: string | null
+  vehicle_type: string
+  battery_capacity_kwh: number | null
+  connector_types: string[]
+} | null
+
+type DriverBookingDetails = Omit<BookingWithDetails, "vehicle"> & {
+  vehicle: DriverVehicle
   chargingSession: {
     current_kw: number
     kwh_delivered: number
@@ -53,6 +70,7 @@ export default function BookingDetailPage() {
     isError,
   } = useQuery({
     queryKey: ["booking", id],
+
     queryFn: async (): Promise<DriverBookingDetails> => {
       const {
         data: { user },
@@ -63,13 +81,14 @@ export default function BookingDetailPage() {
         throw new Error("Please sign in to view this booking.")
       }
 
-      // Fetch booking, slot and station
+      // Fetch booking, slot, station and booked vehicle
       const { data, error } = await supabase
         .from("bookings")
         .select(`
           *,
           slot:slots(*),
-          station:stations(*)
+          station:stations(*),
+          vehicle:vehicles(*)
         `)
         .eq("id", id)
         .eq("driver_id", user.id)
@@ -77,10 +96,18 @@ export default function BookingDetailPage() {
 
       if (error) throw error
 
-      const bookingData = data as BookingWithDetails
+      // IMPORTANT: Include vehicle in the TypeScript type
+      const bookingData = data as unknown as (
+        BookingWithDetails & {
+          vehicle: DriverVehicle
+        }
+      )
 
       // Fetch charging session details
-      const { data: session, error: sessionError } = await supabase
+      const {
+        data: session,
+        error: sessionError,
+      } = await supabase
         .from("charging_sessions")
         .select(
           "current_kw, kwh_delivered, battery_percent, status, updated_at"
@@ -92,10 +119,13 @@ export default function BookingDetailPage() {
 
       return {
         ...bookingData,
+        vehicle: bookingData.vehicle ?? null,
         chargingSession: session,
       }
     },
+
     enabled: !!id,
+
     refetchInterval: (query) =>
       query.state.data?.status === "active" ? 5000 : false,
   })
@@ -106,6 +136,7 @@ export default function BookingDetailPage() {
     isLoading: isReviewLoading,
   } = useQuery({
     queryKey: ["booking-review", id],
+
     queryFn: async () => {
       const { data, error } = await supabase
         .from("reviews")
@@ -116,6 +147,7 @@ export default function BookingDetailPage() {
       if (error) throw error
       return data
     },
+
     enabled: !!id,
   })
 
@@ -153,13 +185,16 @@ export default function BookingDetailPage() {
 
       if (error) throw error
     },
+
     onSuccess: () => {
       queryClient.invalidateQueries({
         queryKey: ["booking-review", id],
       })
+
       queryClient.invalidateQueries({
         queryKey: ["booking", id],
       })
+
       setRating(0)
       setComment("")
     },
@@ -198,11 +233,13 @@ export default function BookingDetailPage() {
   const isCancelled = booking.status === "cancelled"
   const isRefunded = booking.status === "refunded"
 
-  const amountRupees = Number(booking.amount_cents ?? 0) / 100
+  const amountRupees =
+    Number(booking.amount_cents ?? 0) / 100
 
   const station = booking.station
   const slot = booking.slot
   const session = booking.chargingSession
+  const vehicle = booking.vehicle
 
   const paymentStatus = booking.razorpay_payment_id
     ? "Payment successful"
@@ -212,14 +249,13 @@ export default function BookingDetailPage() {
         ? "Cancelled"
         : "Payment not confirmed"
 
-  const statusVariant =
-    isCompleted
-      ? "success"
-      : isConfirmed || isActive
-        ? "accent"
-        : isCancelled || isRefunded
-          ? "error"
-          : "default"
+  const statusVariant = isCompleted
+    ? "success"
+    : isConfirmed || isActive
+      ? "accent"
+      : isCancelled || isRefunded
+        ? "error"
+        : "default"
 
   const durationSeconds =
     booking.started_at && booking.ended_at
@@ -241,6 +277,7 @@ export default function BookingDetailPage() {
 
   return (
     <div className="space-y-6">
+
       {/* Back button */}
       <Button variant="ghost" asChild>
         <Link href="/bookings" className="flex items-center gap-2">
@@ -314,6 +351,78 @@ export default function BookingDetailPage() {
           </div>
         </Card>
       )}
+
+      {/* Booked Vehicle */}
+      <Card className="space-y-5 p-6">
+        <h2 className="flex items-center gap-2 text-lg font-semibold text-text-primary">
+          <CarFront className="h-5 w-5 text-accent" />
+          Booked Vehicle
+        </h2>
+
+        {vehicle ? (
+          <>
+            <div>
+              <h3 className="text-xl font-semibold text-text-primary">
+                {vehicle.manufacturer} {vehicle.model}
+              </h3>
+
+              {vehicle.variant && (
+                <p className="mt-1 text-sm text-text-muted">
+                  {vehicle.variant}
+                </p>
+              )}
+            </div>
+
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div className="rounded-lg bg-surface-2 p-4">
+                <p className="text-sm text-text-muted">
+                  Vehicle Type
+                </p>
+                <p className="mt-2 font-medium text-text-primary">
+                  {vehicle.vehicle_type || "Not specified"}
+                </p>
+              </div>
+
+              <div className="rounded-lg bg-surface-2 p-4">
+                <p className="flex items-center gap-2 text-sm text-text-muted">
+                  <Battery className="h-4 w-4" />
+                  Battery Capacity
+                </p>
+                <p className="mt-2 font-medium text-text-primary">
+                  {vehicle.battery_capacity_kwh != null
+                    ? `${Number(vehicle.battery_capacity_kwh).toFixed(1)} kWh`
+                    : "Not specified"}
+                </p>
+              </div>
+            </div>
+
+            <div>
+              <p className="flex items-center gap-2 text-sm text-text-muted">
+                <Plug className="h-4 w-4" />
+                Supported Connectors
+              </p>
+
+              <div className="mt-2 flex flex-wrap gap-2">
+                {vehicle.connector_types?.length ? (
+                  vehicle.connector_types.map((connector) => (
+                    <Badge key={connector} variant="default">
+                      {connector}
+                    </Badge>
+                  ))
+                ) : (
+                  <span className="text-sm text-text-secondary">
+                    Model-specific charger
+                  </span>
+                )}
+              </div>
+            </div>
+          </>
+        ) : (
+          <p className="text-sm text-text-muted">
+            Vehicle details are unavailable for this booking.
+          </p>
+        )}
+      </Card>
 
       {/* Reviews and Ratings */}
       {isCompleted && (

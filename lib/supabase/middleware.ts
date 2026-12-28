@@ -16,21 +16,34 @@ export async function updateSession(request: NextRequest) {
         getAll() {
           return request.cookies.getAll()
         },
-       setAll(
-  cookiesToSet: {
-    name: string
-    value: string
-    options: CookieOptions
-  }[],
-) {
-  cookiesToSet.forEach(({ name, value, options }) =>
-    supabaseResponse.cookies.set(name, value, options),
-  )
-},
+
+        setAll(
+          cookiesToSet: {
+            name: string
+            value: string
+            options: CookieOptions
+          }[],
+        ) {
+          // Update cookies on the incoming request
+          cookiesToSet.forEach(({ name, value }) => {
+            request.cookies.set(name, value)
+          })
+
+          // Recreate the response with the updated request
+          supabaseResponse = NextResponse.next({
+            request,
+          })
+
+          // Set cookies on the outgoing response
+          cookiesToSet.forEach(({ name, value, options }) => {
+            supabaseResponse.cookies.set(name, value, options)
+          })
+        },
       },
     },
   )
 
+  // Refresh and validate the authentication session
   await supabase.auth.getUser()
 
   return supabaseResponse

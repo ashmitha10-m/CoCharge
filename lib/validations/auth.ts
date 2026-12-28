@@ -1,3 +1,4 @@
+
 import { z } from "zod"
 
 export const signUpSchema = z.object({
@@ -9,6 +10,7 @@ export const signUpSchema = z.object({
     .regex(/[a-z]/, "Password must contain at least one lowercase letter")
     .regex(/[0-9]/, "Password must contain at least one number"),
   fullName: z.string().min(2, "Name must be at least 2 characters").optional(),
+  role: z.enum(["driver", "host", "both"]),
 })
 
 export const signInSchema = z.object({
@@ -17,7 +19,7 @@ export const signInSchema = z.object({
 })
 
 export const roleSelectionSchema = z.object({
-  role: z.enum(["driver", "host"]),
+  role: z.enum(["driver", "host", "both"]),
 })
 
 export type SignUpInput = z.infer<typeof signUpSchema>

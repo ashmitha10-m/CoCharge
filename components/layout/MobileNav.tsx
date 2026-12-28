@@ -1,15 +1,24 @@
+
 "use client"
 
 import { useState } from "react"
 import Link from "next/link"
 import { usePathname } from "next/navigation"
-import { motion, AnimatePresence } from "framer-motion"
-import { MapPin, Calendar, Zap, User, X, Menu } from "lucide-react"
+import { motion, AnimatePresence, useReducedMotion } from "framer-motion"
+import {
+  MapPin,
+  Calendar,
+  Zap,
+  User,
+  CarFront,
+  X,
+  Menu,
+} from "lucide-react"
 import { cn } from "@/lib/utils"
-import { useReducedMotion } from "framer-motion"
 
 const navItems = [
   { href: "/", label: "Map", icon: MapPin },
+  { href: "/vehicles", label: "My Vehicles", icon: CarFront },
   { href: "/bookings", label: "Bookings", icon: Calendar },
   { href: "/host", label: "Host", icon: Zap },
   { href: "/profile", label: "Profile", icon: User },
@@ -30,6 +39,7 @@ export function MobileNav() {
       >
         <Menu className="size-6" />
       </button>
+
       <AnimatePresence>
         {open && (
           <>
@@ -40,14 +50,15 @@ export function MobileNav() {
               transition={{ duration: reducedMotion ? 0 : 0.2 }}
               className="fixed inset-0 z-40 bg-black/60 backdrop-blur-sm lg:hidden"
               onClick={() => setOpen(false)}
-              aria-hidden
+              aria-hidden="true"
             />
+
             <motion.aside
               initial={{ x: "100%" }}
               animate={{ x: 0 }}
               exit={{ x: "100%" }}
               transition={{
-                type: reducedMotion ? false : "spring",
+                type: reducedMotion ? "tween" : "spring",
                 damping: 25,
                 stiffness: 200,
               }}
@@ -55,7 +66,10 @@ export function MobileNav() {
               aria-label="Mobile navigation"
             >
               <div className="flex h-16 items-center justify-between px-4 border-b border-border">
-                <span className="font-semibold text-text-primary">Menu</span>
+                <span className="font-semibold text-text-primary">
+                  Menu
+                </span>
+
                 <button
                   type="button"
                   onClick={() => setOpen(false)}
@@ -65,11 +79,13 @@ export function MobileNav() {
                   <X className="size-5" />
                 </button>
               </div>
+
               <nav className="p-4 space-y-1">
                 {navItems.map((item) => {
                   const isActive =
                     pathname === item.href ||
                     (item.href !== "/" && pathname.startsWith(item.href))
+
                   const Icon = item.icon
 
                   return (

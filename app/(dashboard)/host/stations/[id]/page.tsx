@@ -6,10 +6,12 @@ import { useParams } from "next/navigation"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { createClient } from "@/lib/supabase/client"
 import type { Station } from "@/types"
+
 import { Button } from "@/components/ui/Button"
 import { Card } from "@/components/ui/Card"
 import { Skeleton } from "@/components/ui/Skeleton"
 import { SlotManager } from "@/components/host/SlotManager"
+
 import {
   ArrowLeft,
   Pencil,
@@ -17,8 +19,20 @@ import {
   X,
   Star,
 } from "lucide-react"
+
 import Link from "next/link"
 import { format } from "date-fns"
+
+const CONNECTOR_TYPES = ["CCS2", "CHAdeMO", "J1772"]
+
+const AMENITIES = [
+  { value: "wifi", label: "Wi-Fi" },
+  { value: "restroom", label: "Restroom" },
+  { value: "coffee", label: "Coffee" },
+  { value: "shelter", label: "Shelter" },
+  { value: "restaurant", label: "Restaurant" },
+  { value: "parking", label: "Parking" },
+]
 
 export default function HostStationDetailPage() {
   const params = useParams<{ id: string }>()
@@ -27,6 +41,7 @@ export default function HostStationDetailPage() {
 
   const [isEditing, setIsEditing] = useState(false)
   const [isSaving, setIsSaving] = useState(false)
+  const [isUpdatingStatus, setIsUpdatingStatus] = useState(false)
   const [errorMessage, setErrorMessage] = useState("")
   const [successMessage, setSuccessMessage] = useState("")
 
@@ -39,6 +54,8 @@ export default function HostStationDetailPage() {
     zip: "",
     power_kw: "7.4",
     price_per_kwh: "12",
+    connector_types: [] as string[],
+    amenities: [] as string[],
   })
 
   // Fetch station details
@@ -95,11 +112,44 @@ export default function HostStationDetailPage() {
       zip: station.zip ?? "",
       power_kw: String(station.power_kw ?? 7.4),
       price_per_kwh: String(station.price_per_kwh ?? 12),
+      connector_types: station.connector_types ?? [],
+      amenities: station.amenities ?? [],
     })
 
     setErrorMessage("")
     setSuccessMessage("")
     setIsEditing(true)
+  }
+
+  // Update text and number fields
+  const updateField = (
+    field: keyof typeof formData,
+    value: string
+  ) => {
+    setFormData((previous) => ({
+      ...previous,
+      [field]: value,
+    }))
+  }
+
+  // Toggle connector types
+  const toggleConnector = (connector: string) => {
+    setFormData((previous) => ({
+      ...previous,
+      connector_types: previous.connector_types.includes(connector)
+        ? previous.connector_types.filter((item) => item !== connector)
+        : [...previous.connector_types, connector],
+    }))
+  }
+
+  // Toggle amenities
+  const toggleAmenity = (amenity: string) => {
+    setFormData((previous) => ({
+      ...previous,
+      amenities: previous.amenities.includes(amenity)
+        ? previous.amenities.filter((item) => item !== amenity)
+        : [...previous.amenities, amenity],
+    }))
   }
 
   // Save station details
@@ -112,6 +162,13 @@ export default function HostStationDetailPage() {
     if (formData.name.trim().length < 2) {
       setErrorMessage(
         "Station name must contain at least 2 characters."
+      )
+      return
+    }
+
+    if (formData.connector_types.length === 0) {
+      setErrorMessage(
+        "Select at least one connector type."
       )
       return
     }
@@ -147,22 +204,27 @@ export default function HostStationDetailPage() {
           zip: formData.zip.trim() || null,
           power_kw: power,
           price_per_kwh: price,
+          connector_types: formData.connector_types,
+          amenities: formData.amenities,
         })
         .eq("id", station.id)
 
       if (error) throw error
 
-      await queryClient.invalidateQueries({
-        queryKey: ["station", params.id],
-      })
-
-      await queryClient.invalidateQueries({
-        queryKey: ["host-stations"],
-      })
-
-      await queryClient.invalidateQueries({
-        queryKey: ["stations"],
-      })
+      await Promise.all([
+        queryClient.invalidateQueries({
+          queryKey: ["station", params.id],
+        }),
+        queryClient.invalidateQueries({
+          queryKey: ["host-stations"],
+        }),
+        queryClient.invalidateQueries({
+          queryKey: ["stations"],
+        }),
+        queryClient.invalidateQueries({
+          queryKey: ["nearby-stations"],
+        }),
+      ])
 
       setIsEditing(false)
       setSuccessMessage(
@@ -178,6 +240,58 @@ export default function HostStationDetailPage() {
       )
     } finally {
       setIsSaving(false)
+    }
+  }
+
+  // Toggle station availability
+  const handleToggleAvailability = async () => {
+    if (!station || isUpdatingStatus) return
+
+    const newStatus =
+      station.status === "active" ? "inactive" : "active"
+
+    setErrorMessage("")
+    setSuccessMessage("")
+    setIsUpdatingStatus(true)
+
+    try {
+      const { error } = await supabase
+        .from("stations")
+        .update({ status: newStatus })
+        .eq("id", station.id)
+
+      if (error) throw error
+
+      await Promise.all([
+        queryClient.invalidateQueries({
+          queryKey: ["station", params.id],
+        }),
+        queryClient.invalidateQueries({
+          queryKey: ["host-stations"],
+        }),
+        queryClient.invalidateQueries({
+          queryKey: ["stations"],
+        }),
+        queryClient.invalidateQueries({
+          queryKey: ["nearby-stations"],
+        }),
+      ])
+
+      setSuccessMessage(
+        newStatus === "active"
+          ? "Station is now active and available."
+          : "Station has been deactivated."
+      )
+    } catch (error) {
+      console.error("Station status update failed:", error)
+
+      setErrorMessage(
+        error instanceof Error
+          ? error.message
+          : "Unable to update station availability."
+      )
+    } finally {
+      setIsUpdatingStatus(false)
     }
   }
 
@@ -209,16 +323,6 @@ export default function HostStationDetailPage() {
     )
   }
 
-  const updateField = (
-    field: keyof typeof formData,
-    value: string
-  ) => {
-    setFormData((previous) => ({
-      ...previous,
-      [field]: value,
-    }))
-  }
-
   const inputClass =
     "w-full rounded-lg border border-white/10 bg-white/5 px-4 py-3 text-sm text-white outline-none focus:border-cyan-400"
 
@@ -233,7 +337,7 @@ export default function HostStationDetailPage() {
         <div className="flex items-center gap-4">
           <Button variant="ghost" size="icon" asChild>
             <Link href="/host/stations">
-              <ArrowLeft className="size-4" aria-hidden />
+              <ArrowLeft className="size-4" />
             </Link>
           </Button>
 
@@ -243,10 +347,24 @@ export default function HostStationDetailPage() {
         </div>
 
         {!isEditing && (
-          <Button onClick={startEditing}>
-            <Pencil className="mr-2 size-4" />
-            Edit Station
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              variant="outline"
+              onClick={handleToggleAvailability}
+              disabled={isUpdatingStatus}
+            >
+              {isUpdatingStatus
+                ? "Updating..."
+                : station.status === "active"
+                  ? "Deactivate Station"
+                  : "Activate Station"}
+            </Button>
+
+            <Button onClick={startEditing}>
+              <Pencil className="mr-2 size-4" />
+              Edit Station
+            </Button>
+          </div>
         )}
       </div>
 
@@ -271,15 +389,17 @@ export default function HostStationDetailPage() {
 
       {/* Edit form */}
       {isEditing && (
-        <Card className="space-y-5 p-6">
+        <Card className="space-y-6 p-6">
           <h2 className="text-lg font-semibold">
             Edit Station Details
           </h2>
 
+          {/* Station name */}
           <div>
             <label className={labelClass}>
               Station Name
             </label>
+
             <input
               className={inputClass}
               value={formData.name}
@@ -289,10 +409,12 @@ export default function HostStationDetailPage() {
             />
           </div>
 
+          {/* Description */}
           <div>
             <label className={labelClass}>
               Description
             </label>
+
             <textarea
               className={inputClass}
               rows={3}
@@ -303,10 +425,12 @@ export default function HostStationDetailPage() {
             />
           </div>
 
+          {/* Address */}
           <div>
             <label className={labelClass}>
               Address
             </label>
+
             <input
               className={inputClass}
               value={formData.address}
@@ -316,9 +440,11 @@ export default function HostStationDetailPage() {
             />
           </div>
 
+          {/* City and state */}
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
               <label className={labelClass}>City</label>
+
               <input
                 className={inputClass}
                 value={formData.city}
@@ -330,6 +456,7 @@ export default function HostStationDetailPage() {
 
             <div>
               <label className={labelClass}>State</label>
+
               <input
                 className={inputClass}
                 value={formData.state}
@@ -340,8 +467,10 @@ export default function HostStationDetailPage() {
             </div>
           </div>
 
+          {/* ZIP */}
           <div>
             <label className={labelClass}>ZIP Code</label>
+
             <input
               className={inputClass}
               value={formData.zip}
@@ -351,13 +480,17 @@ export default function HostStationDetailPage() {
             />
           </div>
 
+          {/* Charging specifications */}
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
               <label className={labelClass}>
                 Charging Power (kW)
               </label>
+
               <input
                 type="number"
+                min="1"
+                max="350"
                 step="any"
                 className={inputClass}
                 value={formData.power_kw}
@@ -371,8 +504,11 @@ export default function HostStationDetailPage() {
               <label className={labelClass}>
                 Price per kWh (₹)
               </label>
+
               <input
                 type="number"
+                min="0"
+                max="100"
                 step="any"
                 className={inputClass}
                 value={formData.price_per_kwh}
@@ -383,6 +519,68 @@ export default function HostStationDetailPage() {
             </div>
           </div>
 
+          {/* Connector types */}
+          <div>
+            <label className={labelClass}>
+              Supported Connector Types
+            </label>
+
+            <div className="flex flex-wrap gap-3">
+              {CONNECTOR_TYPES.map((connector) => {
+                const selected =
+                  formData.connector_types.includes(connector)
+
+                return (
+                  <button
+                    key={connector}
+                    type="button"
+                    onClick={() => toggleConnector(connector)}
+                    className={`rounded-lg border px-4 py-2 text-sm transition-colors ${
+                      selected
+                        ? "border-cyan-400 bg-cyan-400/10 text-cyan-300"
+                        : "border-white/10 bg-white/5 text-gray-400 hover:border-white/30"
+                    }`}
+                  >
+                    {connector}
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+
+          {/* Amenities */}
+          <div>
+            <label className={labelClass}>
+              Available Amenities
+            </label>
+
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+              {AMENITIES.map((amenity) => {
+                const selected =
+                  formData.amenities.includes(amenity.value)
+
+                return (
+                  <button
+                    key={amenity.value}
+                    type="button"
+                    onClick={() => toggleAmenity(amenity.value)}
+                    className={`rounded-lg border px-3 py-3 text-left text-sm transition-colors ${
+                      selected
+                        ? "border-cyan-400 bg-cyan-400/10 text-cyan-300"
+                        : "border-white/10 bg-white/5 text-gray-400 hover:border-white/30"
+                    }`}
+                  >
+                    <span className="mr-2">
+                      {selected ? "✓" : "+"}
+                    </span>
+                    {amenity.label}
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+
+          {/* Actions */}
           <div className="flex flex-wrap gap-3">
             <Button
               onClick={handleSave}
@@ -397,6 +595,7 @@ export default function HostStationDetailPage() {
               onClick={() => {
                 setIsEditing(false)
                 setErrorMessage("")
+                setSuccessMessage("")
               }}
               disabled={isSaving}
             >
@@ -409,7 +608,7 @@ export default function HostStationDetailPage() {
 
       {/* Station information */}
       {!isEditing && (
-        <Card className="space-y-3 p-6">
+        <Card className="space-y-5 p-6">
           <h2 className="font-medium">
             Station Information
           </h2>
@@ -419,20 +618,79 @@ export default function HostStationDetailPage() {
           </p>
 
           <p className="text-sm text-gray-400">
-            {station.address}, {station.city}, {station.state}
+            {[station.address, station.city, station.state, station.zip]
+              .filter(Boolean)
+              .join(", ")}
           </p>
 
-          <p className="text-sm">
-            Charging Power: {station.power_kw} kW
-          </p>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <p className="text-sm">
+              Charging Power: {station.power_kw} kW
+            </p>
 
-          <p className="text-sm">
-            Price: ₹{station.price_per_kwh}/kWh
-          </p>
+            <p className="text-sm">
+              Price: ₹{station.price_per_kwh}/kWh
+            </p>
 
-          <p className="text-sm">
-            Status: {station.status}
-          </p>
+            <p className="text-sm">
+              Status:{" "}
+              <span
+                className={
+                  station.status === "active"
+                    ? "font-medium text-green-400"
+                    : "font-medium text-red-400"
+                }
+              >
+                {station.status === "active" ? "Active" : "Inactive"}
+              </span>
+            </p>
+          </div>
+
+          <div>
+            <h3 className="mb-2 text-sm font-medium text-text-primary">
+              Supported Connectors
+            </h3>
+
+            <div className="flex flex-wrap gap-2">
+              {(station.connector_types ?? []).length > 0 ? (
+                station.connector_types.map((connector) => (
+                  <span
+                    key={connector}
+                    className="rounded-full border border-cyan-400/30 bg-cyan-400/10 px-3 py-1 text-xs text-cyan-300"
+                  >
+                    {connector}
+                  </span>
+                ))
+              ) : (
+                <p className="text-sm text-text-muted">
+                  No connectors listed.
+                </p>
+              )}
+            </div>
+          </div>
+
+          <div>
+            <h3 className="mb-2 text-sm font-medium text-text-primary">
+              Amenities
+            </h3>
+
+            <div className="flex flex-wrap gap-2">
+              {(station.amenities ?? []).length > 0 ? (
+                station.amenities.map((amenity) => (
+                  <span
+                    key={amenity}
+                    className="rounded-full border border-white/10 bg-white/5 px-3 py-1 text-xs capitalize text-gray-300"
+                  >
+                    {amenity}
+                  </span>
+                ))
+              ) : (
+                <p className="text-sm text-text-muted">
+                  No amenities listed.
+                </p>
+              )}
+            </div>
+          </div>
         </Card>
       )}
 
@@ -540,4 +798,3 @@ export default function HostStationDetailPage() {
     </div>
   )
 }
-

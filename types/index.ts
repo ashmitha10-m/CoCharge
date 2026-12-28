@@ -112,6 +112,7 @@ export interface StationWithDetails extends Station {
 }
 
 export interface BookingWithDetails extends Booking {
+  vehicle: null
   slot?: Slot
   station?: Station
   driver?: Profile

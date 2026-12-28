@@ -1,8 +1,8 @@
+
 "use client"
 
-import { useCallback } from "react"
 import { motion } from "framer-motion"
-import { Locate, ZoomIn, ZoomOut } from "lucide-react"
+import { Locate } from "lucide-react"
 
 interface MapControlsProps {
   onLocate?: () => void
@@ -13,28 +13,26 @@ interface MapControlsProps {
 
 export function MapControls({
   onLocate,
-  onZoomIn,
-  onZoomOut,
   isLocating = false,
 }: MapControlsProps) {
   return (
     <motion.div
-      initial={{ opacity: 0, x: 20 }}
-      animate={{ opacity: 1, x: 0 }}
-      className="absolute bottom-24 right-4 flex flex-col gap-2 md:bottom-6"
+      initial={{ opacity: 0, y: 10 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.25 }}
+      className="absolute bottom-5 left-5 z-10"
     >
       <ControlButton
         onClick={onLocate}
         aria-label="Center on my location"
         disabled={isLocating}
+        title="Find my location"
       >
-        <Locate className={`h-5 w-5 ${isLocating ? "animate-pulse" : ""}`} />
-      </ControlButton>
-      <ControlButton onClick={onZoomIn} aria-label="Zoom in">
-        <ZoomIn className="h-5 w-5" />
-      </ControlButton>
-      <ControlButton onClick={onZoomOut} aria-label="Zoom out">
-        <ZoomOut className="h-5 w-5" />
+        <Locate
+          className={`size-5 ${
+            isLocating ? "animate-pulse" : ""
+          }`}
+        />
       </ControlButton>
     </motion.div>
   )
@@ -45,11 +43,13 @@ function ControlButton({
   onClick,
   "aria-label": ariaLabel,
   disabled,
+  title,
 }: {
   children: React.ReactNode
   onClick?: () => void
   "aria-label": string
   disabled?: boolean
+  title?: string
 }) {
   return (
     <motion.button
@@ -57,9 +57,10 @@ function ControlButton({
       onClick={onClick}
       disabled={disabled}
       aria-label={ariaLabel}
-      whileHover={{ scale: 1.05 }}
+      title={title}
+      whileHover={{ scale: 1.06, y: -1 }}
       whileTap={{ scale: 0.95 }}
-      className="flex h-10 w-10 items-center justify-center rounded-lg border border-border bg-surface/90 backdrop-blur-md transition-colors hover:bg-surface-2 disabled:opacity-50"
+      className="flex size-11 items-center justify-center rounded-xl border border-white/10 bg-[#15171b]/95 text-text-primary shadow-xl shadow-black/20 backdrop-blur-xl transition-colors hover:border-accent/40 hover:bg-accent/10 hover:text-accent disabled:cursor-not-allowed disabled:opacity-50"
     >
       {children}
     </motion.button>

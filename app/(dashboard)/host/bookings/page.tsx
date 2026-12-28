@@ -9,6 +9,7 @@ import type { BookingWithDetails } from "@/types"
 import { Card } from "@/components/ui/Card"
 import { Skeleton } from "@/components/ui/Skeleton"
 import { Badge } from "@/components/ui/Badge"
+
 import { BookingTrendsChart } from "@/components/host/BookingTrendsChart"
 import {
   Calendar,

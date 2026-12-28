@@ -28,12 +28,23 @@ import {
   Calendar,
   Zap,
   Battery,
+  Plug,
+  CarFront,
 } from "lucide-react"
 
 import { format } from "date-fns"
 
-type HostBookingDetails = BookingWithDetails & {
+type HostBookingDetails = Omit<BookingWithDetails, "vehicle"> & {
   driverName: string
+  vehicle: {
+    id: string
+    manufacturer: string
+    model: string
+    variant: string | null
+    vehicle_type: string | null
+    battery_capacity_kwh: number | null
+    connector_types: string[]
+  } | null
 }
 
 export default function HostBookingDetailPage() {
@@ -81,13 +92,15 @@ export default function HostBookingDetailPage() {
         throw new Error("You do not own any stations.")
       }
 
-      // Fetch booking only from the host's own stations
+      // Fetch booking from the host's own stations
+      // Also fetch the booked vehicle
       const { data, error } = await supabase
         .from("bookings")
         .select(`
           *,
           slot:slots(*),
-          station:stations(*)
+          station:stations(*),
+          vehicle:vehicles(*)
         `)
         .eq("id", id)
         .in("station_id", stationIds)
@@ -95,7 +108,11 @@ export default function HostBookingDetailPage() {
 
       if (error) throw error
 
-      const bookingData = data as BookingWithDetails
+      const bookingData = data as unknown as (
+        BookingWithDetails & {
+          vehicle: HostBookingDetails["vehicle"]
+        }
+      )
 
       // Fetch driver's profile
       const { data: profiles, error: profileError } =
@@ -112,6 +129,7 @@ export default function HostBookingDetailPage() {
       return {
         ...bookingData,
         driverName,
+        vehicle: bookingData.vehicle ?? null,
       }
     },
 
@@ -441,6 +459,87 @@ export default function HostBookingDetailPage() {
         </Card>
       )}
 
+      {/* Booked Vehicle */}
+      <Card className="space-y-5 p-6">
+        <h2 className="flex items-center gap-2 text-lg font-medium text-text-primary">
+          <CarFront className="h-5 w-5 text-accent" />
+          Booked Vehicle
+        </h2>
+
+        {booking.vehicle ? (
+          <>
+            <div>
+              <h3 className="text-xl font-semibold text-text-primary">
+                {booking.vehicle.manufacturer}{" "}
+                {booking.vehicle.model}
+              </h3>
+
+              {booking.vehicle.variant && (
+                <p className="mt-1 text-sm text-text-muted">
+                  {booking.vehicle.variant}
+                </p>
+              )}
+            </div>
+
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div className="rounded-lg bg-surface-2 p-4">
+                <p className="text-sm text-text-muted">
+                  Vehicle Type
+                </p>
+
+                <p className="mt-2 font-medium text-text-primary">
+                  {booking.vehicle.vehicle_type || "Not specified"}
+                </p>
+              </div>
+
+              <div className="rounded-lg bg-surface-2 p-4">
+                <p className="text-sm text-text-muted">
+                  Battery Capacity
+                </p>
+
+                <p className="mt-2 font-medium text-text-primary">
+                  {booking.vehicle.battery_capacity_kwh != null
+                    ? `${Number(
+                        booking.vehicle.battery_capacity_kwh
+                      ).toFixed(1)} kWh`
+                    : "Not specified"}
+                </p>
+              </div>
+            </div>
+
+            <div>
+              <p className="flex items-center gap-2 text-sm text-text-muted">
+                <Plug className="h-4 w-4" />
+                Supported Connectors
+              </p>
+
+              <div className="mt-2 flex flex-wrap gap-2">
+                {booking.vehicle.connector_types?.length ? (
+                  booking.vehicle.connector_types.map(
+                    (connector) => (
+                      <Badge
+                        key={connector}
+                        variant="default"
+                      >
+                        {connector}
+                      </Badge>
+                    )
+                  )
+                ) : (
+                  <span className="text-sm text-text-secondary">
+                    Model-specific charger
+                  </span>
+                )}
+              </div>
+            </div>
+          </>
+        ) : (
+          <p className="text-sm text-text-muted">
+            Vehicle details are unavailable for this booking.
+          </p>
+        )}
+      </Card>
+
       {/* Driver Information */}
       <Card className="space-y-4 p-6">
         <h2 className="flex items-center gap-2 text-lg font-medium text-text-primary">
@@ -470,7 +569,6 @@ export default function HostBookingDetailPage() {
         </h2>
 
         <dl className="mt-4 grid gap-5 sm:grid-cols-2">
-
           <div>
             <dt className="flex items-center gap-2 text-sm text-text-muted">
               <MapPin className="h-4 w-4" />
@@ -483,7 +581,10 @@ export default function HostBookingDetailPage() {
           </div>
 
           <div>
-            <dt className="text-sm text-text-muted">Address</dt>
+            <dt className="text-sm text-text-muted">
+              Address
+            </dt>
+
             <dd className="mt-1 font-medium">
               {booking.station?.address ?? "—"}
             </dd>
@@ -547,7 +648,6 @@ export default function HostBookingDetailPage() {
               {booking.kwh_delivered != null ? " kWh" : ""}
             </dd>
           </div>
-
         </dl>
       </Card>
 
@@ -559,13 +659,14 @@ export default function HostBookingDetailPage() {
         </h2>
 
         <dl className="mt-4 space-y-4">
-
           <div className="flex justify-between gap-4">
             <dt className="text-sm text-text-muted">
               Payment Provider
             </dt>
 
-            <dd className="font-medium">Razorpay</dd>
+            <dd className="font-medium">
+              Razorpay
+            </dd>
           </div>
 
           <div className="flex justify-between gap-4">
@@ -611,7 +712,6 @@ export default function HostBookingDetailPage() {
               {booking.razorpay_order_id ?? "Not available"}
             </dd>
           </div>
-
         </dl>
       </Card>
 
