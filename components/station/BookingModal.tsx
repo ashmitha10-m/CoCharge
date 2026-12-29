@@ -134,47 +134,54 @@ export function BookingModal({
       isSameDay(new Date(s.start_time), selectedDate),
   )
 
+  
   // Create Razorpay order and open payment checkout.
   const handleCheckout = async () => {
-    if (!selectedSlot || isProcessing) return
+    if (isProcessing) return;
 
-    // Recheck vehicle compatibility before starting payment.
-    if (!selectedVehicle || !canContinue) {
-      setPaymentError(
-        "Please select a compatible vehicle before continuing.",
-      )
-      return
+    // Validate the selected slot and vehicle.
+    if (!selectedSlot?.id || !selectedVehicle?.id) {
+      setPaymentError("Please select a valid slot and vehicle.");
+      return;
     }
 
-    setIsProcessing(true)
-    setPaymentError(null)
+    // Recheck vehicle compatibility before starting payment.
+    if (!canContinue) {
+      setPaymentError(
+        "Please select a compatible vehicle before continuing.",
+      );
+      return;
+    }
+
+    setIsProcessing(true);
+    setPaymentError(null);
 
     try {
-      const loaded = await loadRazorpayScript()
+      const loaded = await loadRazorpayScript();
 
       if (!loaded) {
-        throw new Error("Could not load Razorpay. Please try again.")
+        throw new Error("Could not load Razorpay. Please try again.");
       }
 
       // Create payment order on the server.
       const orderResponse = await fetch("/api/razorpay/create-order", {
-  method: "POST",
-  headers: {
-    "Content-Type": "application/json",
-  },
-  body: JSON.stringify({
-    slotId: selectedSlot.id,
-    vehicleId: selectedVehicleId,
-    confirmUnknownCompatibility: unknownCompatibilityConfirmed,
-  }),
-})
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          slotId: selectedSlot.id,
+          vehicleId: selectedVehicle.id,
+          confirmUnknownCompatibility: unknownCompatibilityConfirmed,
+        }),
+      });
 
-      const orderData = await orderResponse.json()
+      const orderData = await orderResponse.json();
 
       if (!orderResponse.ok) {
         throw new Error(
           orderData.error || "Could not create payment order",
-        )
+        );
       }
 
       // Open Razorpay Checkout.
@@ -201,52 +208,52 @@ export function BookingModal({
                   bookingId: orderData.bookingId,
                 }),
               },
-            )
+            );
 
-            const verifyData = await verifyResponse.json()
+            const verifyData = await verifyResponse.json();
 
             if (!verifyResponse.ok) {
               throw new Error(
                 verifyData.error || "Payment verification failed",
-              )
+              );
             }
 
-            onOpenChange(false)
-            router.push("/bookings?success=true")
-            router.refresh()
+            onOpenChange(false);
+            router.push("/bookings?success=true");
+            router.refresh();
           } catch (error) {
             setPaymentError(
               error instanceof Error
                 ? error.message
                 : "Payment verification failed",
-            )
+            );
           } finally {
-            setIsProcessing(false)
+            setIsProcessing(false);
           }
         },
 
         modal: {
           ondismiss: () => {
-            setIsProcessing(false)
+            setIsProcessing(false);
           },
         },
 
         theme: {
           color: "#16a34a",
         },
-      })
+      });
 
-      razorpay.open()
+      razorpay.open();
     } catch (error) {
       setPaymentError(
         error instanceof Error
           ? error.message
           : "Something went wrong",
-      )
+      );
 
-      setIsProcessing(false)
+      setIsProcessing(false);
     }
-  }
+  };
 
   // Calculate estimated price in paise.
   // Uses the same rounding method as the database function.
