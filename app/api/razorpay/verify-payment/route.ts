@@ -1,39 +1,43 @@
 
 import { NextResponse } from "next/server"
-import Razorpay from "razorpay"
+import crypto from "crypto"
 import { createClient } from "@/lib/supabase/server"
-import { checkVehicleCompatibility } from "@/lib/vehicle-compatibility"
+import { createAdminClient } from "@/lib/supabase/admin"
 
 export async function POST(request: Request) {
   try {
     const {
-      slotId,
-      vehicleId,
-      confirmUnknownCompatibility,
+      razorpay_order_id,
+      razorpay_payment_id,
+      razorpay_signature,
+      bookingId,
     } = await request.json()
 
-    if (!slotId || !vehicleId) {
+    if (
+      !razorpay_order_id ||
+      !razorpay_payment_id ||
+      !razorpay_signature ||
+      !bookingId
+    ) {
       return NextResponse.json(
-        { error: "Missing slot ID or vehicle ID" },
+        { error: "Missing payment verification details" },
         { status: 400 },
       )
     }
 
-    const keyId = process.env.RAZORPAY_KEY_ID
     const keySecret = process.env.RAZORPAY_KEY_SECRET
 
-    if (!keyId || !keySecret) {
-      console.error("Razorpay environment variables are missing")
-
+    if (!keySecret) {
+      console.error("Razorpay secret is missing")
       return NextResponse.json(
         { error: "Payment service is not configured" },
         { status: 500 },
       )
     }
 
+    // Verify the signed-in user.
     const supabase = await createClient()
 
-    // Confirm the user is signed in.
     const {
       data: { user },
       error: authError,
@@ -41,170 +45,103 @@ export async function POST(request: Request) {
 
     if (authError || !user) {
       return NextResponse.json(
-        { error: "Please sign in to continue" },
+        { error: "Please sign in to verify payment" },
         { status: 401 },
       )
     }
 
-    // Fetch the selected vehicle and verify ownership.
-    const { data: vehicle, error: vehicleError } = await supabase
-      .from("vehicles")
-      .select("id, connector_types, vehicle_type")
-      .eq("id", vehicleId)
-      .eq("user_id", user.id)
+    // Verify Razorpay payment signature.
+    const expectedSignature = crypto
+      .createHmac("sha256", keySecret)
+      .update(`${razorpay_order_id}|${razorpay_payment_id}`)
+      .digest("hex")
+
+    const signaturesMatch =
+      expectedSignature.length === razorpay_signature.length &&
+      crypto.timingSafeEqual(
+        Buffer.from(expectedSignature, "hex"),
+        Buffer.from(razorpay_signature, "hex"),
+      )
+
+    if (!signaturesMatch) {
+      return NextResponse.json(
+        { error: "Payment signature verification failed" },
+        { status: 400 },
+      )
+    }
+
+    // Use the service-role client for the confirmation RPC.
+    const admin = createAdminClient()
+
+    // Confirm only the booking belonging to this signed-in user
+    // and matching the Razorpay order.
+    const { data: booking, error: bookingError } = await admin
+      .from("bookings")
+      .select("id, driver_id, status, razorpay_order_id")
+      .eq("id", bookingId)
       .maybeSingle()
 
-    if (vehicleError || !vehicle) {
+    if (bookingError || !booking) {
+      console.error("Booking lookup error:", bookingError)
+
       return NextResponse.json(
-        { error: "Selected vehicle was not found in your account" },
+        { error: "Booking not found" },
         { status: 404 },
       )
     }
 
-    // Find the station associated with the selected slot.
-    const { data: slot, error: slotError } = await supabase
-      .from("slots")
-      .select("id, station_id")
-      .eq("id", slotId)
-      .maybeSingle()
-
-    if (slotError || !slot) {
+    if (booking.driver_id !== user.id) {
       return NextResponse.json(
-        { error: "Selected charging slot was not found" },
-        { status: 404 },
-      )
-    }
-
-    // Fetch station details, including availability status.
-    const { data: station, error: stationError } = await supabase
-      .from("stations")
-      .select("id, connector_types, status")
-      .eq("id", slot.station_id)
-      .maybeSingle()
-
-    if (stationError || !station) {
-      return NextResponse.json(
-        { error: "Charging station was not found" },
-        { status: 404 },
-      )
-    }
-
-    // Block bookings for inactive stations.
-    if (station.status !== "active") {
-      return NextResponse.json(
-        {
-          error: "This station is currently unavailable. Please choose another station.",
-          code: "STATION_INACTIVE",
-        },
+        { error: "You are not authorized to confirm this booking" },
         { status: 403 },
       )
     }
 
-    // Verify vehicle and station compatibility on the server.
-    const compatibility = checkVehicleCompatibility(
-      {
-        connector_types: vehicle.connector_types ?? [],
-        vehicle_type: vehicle.vehicle_type,
-      },
-      {
-        connector_types: station.connector_types ?? [],
-      },
-    )
-
-    if (compatibility.status === "incompatible") {
+    if (booking.razorpay_order_id !== razorpay_order_id) {
       return NextResponse.json(
-        {
-          error: "This vehicle is not compatible with the selected station.",
-          reason: compatibility.reason,
-        },
+        { error: "Payment order does not match this booking" },
         { status: 400 },
       )
     }
 
-    if (
-      compatibility.status === "unknown" &&
-      confirmUnknownCompatibility !== true
-    ) {
-      return NextResponse.json(
-        {
-          error: "Please acknowledge the compatibility warning before continuing.",
-          reason: compatibility.reason,
-        },
-        { status: 400 },
-      )
-    }
-
-    // Atomically reserve the slot and create a pending booking.
-    const { data: reservations, error: reservationError } =
-      await supabase.rpc("create_booking_reservation", {
-        p_slot_id: slotId,
-        p_vehicle_id: vehicleId,
+    if (booking.status === "confirmed") {
+      return NextResponse.json({
+        success: true,
+        message: "Booking is already confirmed",
+        bookingId,
       })
-
-    if (reservationError || !reservations?.length) {
-      console.error("Slot reservation error:", reservationError)
-
-      return NextResponse.json(
-        {
-          error:
-            reservationError?.message ||
-            "This charging slot is no longer available",
-        },
-        { status: 409 },
-      )
     }
 
-    const reservation = reservations[0]
-
-    // Create Razorpay order using the reserved booking amount.
-    const razorpay = new Razorpay({
-      key_id: keyId,
-      key_secret: keySecret,
-    })
-
-    const order = await razorpay.orders.create({
-      amount: Number(reservation.amount_paise),
-      currency: "INR",
-      receipt: `co_${Date.now()}`,
-      notes: {
-        booking_id: reservation.booking_id,
-        slot_id: slotId,
-        driver_id: user.id,
-        vehicle_id: vehicle.id,
-      },
-    })
-
-    // Attach Razorpay order ID to the pending booking.
-    const { error: attachError } = await supabase.rpc(
-      "attach_razorpay_order",
+    // Confirm the paid booking in the database.
+    const { data, error: confirmError } = await admin.rpc(
+      "confirm_paid_booking",
       {
-        p_booking_id: reservation.booking_id,
-        p_order_id: order.id,
+        p_booking_id: bookingId,
+        p_order_id: razorpay_order_id,
+        p_payment_id: razorpay_payment_id,
       },
     )
 
-    if (attachError) {
-      console.error("Razorpay order attachment error:", attachError)
+    if (confirmError) {
+      console.error("Booking confirmation RPC error:", confirmError)
 
       return NextResponse.json(
-        { error: "Could not link payment to your booking" },
+        { error: confirmError.message || "Could not confirm booking" },
         { status: 500 },
       )
     }
 
     return NextResponse.json({
-      orderId: order.id,
-      amount: order.amount,
-      currency: order.currency,
-      bookingId: reservation.booking_id,
-      keyId,
-      reservedUntil: reservation.reserved_until,
+      success: true,
+      message: "Payment verified and booking confirmed",
+      bookingId,
+      data,
     })
   } catch (error) {
-    console.error("Razorpay create-order error:", error)
+    console.error("Razorpay verify-payment error:", error)
 
     return NextResponse.json(
-      { error: "Failed to create payment order. Please try again." },
+      { error: "Payment verification failed. Please contact support." },
       { status: 500 },
     )
   }
