@@ -4,13 +4,15 @@
 import { useState } from "react"
 import { useQuery } from "@tanstack/react-query"
 import Link from "next/link"
+
 import { createClient } from "@/lib/supabase/client"
 import type { BookingWithDetails } from "@/types"
+
 import { Card } from "@/components/ui/Card"
 import { Skeleton } from "@/components/ui/Skeleton"
 import { Badge } from "@/components/ui/Badge"
-
 import { BookingTrendsChart } from "@/components/host/BookingTrendsChart"
+
 import {
   Calendar,
   Clock,
@@ -18,6 +20,7 @@ import {
   ClipboardList,
   User,
 } from "lucide-react"
+
 import { format, subDays } from "date-fns"
 
 type BookingFilter =
@@ -46,26 +49,36 @@ const FILTERS: {
 
 export default function HostBookingsPage() {
   const supabase = createClient()
+
   const [filter, setFilter] = useState<BookingFilter>("all")
 
   const {
     data: bookings,
     isLoading,
     isError,
+    error,
   } = useQuery({
     queryKey: ["host-bookings"],
 
     queryFn: async () => {
+      // Get currently logged-in user
       const {
         data: { user },
         error: authError,
       } = await supabase.auth.getUser()
 
-      if (authError) throw authError
+      if (authError) {
+        console.error("AUTH ERROR:", authError)
+        throw authError
+      }
 
       if (!user) {
         throw new Error("Please log in to view bookings.")
       }
+
+      // DEBUG 1: Logged-in host
+      console.log("HOST USER ID:", user.id)
+      console.log("HOST EMAIL:", user.email)
 
       // Get stations owned by the logged-in host
       const { data: stations, error: stationError } =
@@ -74,16 +87,26 @@ export default function HostBookingsPage() {
           .select("id")
           .eq("host_id", user.id)
 
-      if (stationError) throw stationError
+      if (stationError) {
+        console.error("STATION QUERY ERROR:", stationError)
+        throw stationError
+      }
 
       const stationIds = (stations ?? []).map(
         (station) => station.id
       )
 
-      if (stationIds.length === 0) return []
+      // DEBUG 2: Stations belonging to host
+      console.log("HOST STATION IDS:", stationIds)
+      console.log("HOST STATION COUNT:", stationIds.length)
+
+      if (stationIds.length === 0) {
+        console.warn("No stations found for this host.")
+        return []
+      }
 
       // Fetch bookings belonging to those stations
-      const { data, error } = await supabase
+      const { data, error: bookingError } = await supabase
         .from("bookings")
         .select(`
           *,
@@ -93,11 +116,21 @@ export default function HostBookingsPage() {
         .in("station_id", stationIds)
         .order("created_at", { ascending: false })
 
-      if (error) throw error
+      if (bookingError) {
+        console.error("BOOKINGS QUERY ERROR:", bookingError)
+        throw bookingError
+      }
+
+      // DEBUG 3: Bookings fetched
+      console.log("BOOKINGS FETCHED:", data)
+      console.log("BOOKINGS COUNT:", data?.length ?? 0)
 
       const bookingRows = (data ?? []) as BookingWithDetails[]
 
-      if (bookingRows.length === 0) return []
+      if (bookingRows.length === 0) {
+        console.warn("No bookings returned for these stations.")
+        return []
+      }
 
       // Get unique driver IDs
       const driverIds = [
@@ -113,7 +146,10 @@ export default function HostBookingsPage() {
           .select("id, full_name")
           .in("id", driverIds)
 
-      if (profileError) throw profileError
+      if (profileError) {
+        console.error("PROFILE QUERY ERROR:", profileError)
+        throw profileError
+      }
 
       const profileMap = new Map(
         (profiles ?? []).map((profile) => [
@@ -143,6 +179,8 @@ export default function HostBookingsPage() {
 
   // Error state
   if (isError) {
+    console.error("HOST BOOKINGS PAGE ERROR:", error)
+
     return (
       <Card className="p-8 text-center">
         <p className="font-medium text-text-primary">
@@ -150,7 +188,9 @@ export default function HostBookingsPage() {
         </p>
 
         <p className="mt-2 text-sm text-text-muted">
-          Please refresh the page and try again.
+          {error instanceof Error
+            ? error.message
+            : "An unexpected error occurred."}
         </p>
       </Card>
     )
@@ -167,7 +207,10 @@ export default function HostBookingsPage() {
 
     const count = allBookings.filter((booking) => {
       return (
-        format(new Date(booking.created_at), "yyyy-MM-dd") === dateKey
+        format(
+          new Date(booking.created_at),
+          "yyyy-MM-dd"
+        ) === dateKey
       )
     }).length
 
@@ -453,6 +496,7 @@ export default function HostBookingsPage() {
           </div>
         )}
       </div>
+
     </div>
   )
 }
