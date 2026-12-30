@@ -200,12 +200,18 @@ export async function POST(request: Request) {
       keyId,
       reservedUntil: reservation.reserved_until,
     })
-  } catch (error) {
-    console.error("Razorpay create-order error:", error)
+  } catch (error: unknown) {
+  console.error("Razorpay create-order error:", error);
 
-    return NextResponse.json(
-      { error: "Failed to create payment order. Please try again." },
-      { status: 500 },
-    )
+  if (error instanceof Error) {
+    console.error("Error message:", error.message);
   }
+
+  return NextResponse.json(
+    {
+      error: "Failed to create payment order. Check server logs.",
+    },
+    { status: 500 },
+  );
+}
 }

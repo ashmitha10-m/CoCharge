@@ -88,6 +88,7 @@ export default function DriverBookingsPage() {
 
       if (authError) throw authError
       if (!user) throw new Error("Please log in to view bookings.")
+        console.log("HOST USER ID:", user.id)
 
       const { data, error } = await supabase
         .from("bookings")
@@ -99,7 +100,13 @@ export default function DriverBookingsPage() {
         .eq("driver_id", user.id)
         .order("created_at", { ascending: false })
 
-      if (error) throw error
+      if (error) {
+  console.error("BOOKINGS QUERY ERROR:", error)
+  throw error
+}
+
+console.log("BOOKINGS FETCHED:", data)
+console.log("BOOKINGS COUNT:", data?.length)
 
       return (data ?? []) as BookingWithDetails[]
     },

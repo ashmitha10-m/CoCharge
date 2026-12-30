@@ -87,6 +87,7 @@ export default function HostBookingDetailPage() {
       const stationIds = (stations ?? []).map(
         (station) => station.id
       )
+      console.log("HOST STATION IDS:", stationIds)
 
       if (stationIds.length === 0) {
         throw new Error("You do not own any stations.")
